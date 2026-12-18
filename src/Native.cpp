@@ -1,7 +1,7 @@
 /*
- * Native.cpp - see YLib/Advanced/Native.hpp.
+ * Native.cpp - see Native.hpp.
  */
-#include <YLib/Advanced/Native.hpp>
+#include "Native.hpp"
 
 #include <Unreal/FMemory.hpp>
 

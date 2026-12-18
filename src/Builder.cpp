@@ -40,10 +40,10 @@ namespace YLib::Internal
         }
         RawArray& Entries = At<RawArray>(Palette, Layout::Palette::PaletteEntries);
         const int32_t TemplateIndex = FindByName(Entries, Layout::VoxelMaterial::Size, Layout::VoxelMaterial::Name,
-                                                 FName(P.Def->Template->PaletteEntry, FNAME_Add));
+                                                 FName(P.Tpl->PaletteEntry, FNAME_Add));
         if (TemplateIndex < 0)
         {
-            Error(L"{}: palette entry {} not found, colours not set\n", P.Def->Name, P.Def->Template->PaletteEntry);
+            Error(L"{}: palette entry {} not found, colours not set\n", P.Def->Name, P.Tpl->PaletteEntry);
             return;
         }
         P.FallbackPalette = TemplateIndex;
@@ -212,7 +212,7 @@ namespace YLib::Internal
     {
         At<RawArray>(Component, Layout::VVC::GlobalPlacements).Num = 0;
 
-        UObject*  Stock = StockTemplateComponent(P.Def->Template);
+        UObject*  Stock = StockTemplateComponent(P.Tpl);
         RawArray& Mods  = At<RawArray>(Component, Layout::VVC::GlobalBoundedModifiers);
         auto**    Items = reinterpret_cast<UObject**>(Mods.Data);
         int32_t   Kept  = 0;
@@ -251,7 +251,7 @@ namespace YLib::Internal
     // ---- all of it ------------------------------------------------------------------------------------------------------
     void BuildPlanet(PlanetRuntime& P, UObject* Component)
     {
-        const PlanetTemplate& T = *P.Def->Template;
+        const TemplateInfo& T = *P.Tpl;
         RawArray& Biomes = At<RawArray>(Component, Layout::VVC::SurfaceBiomes);
         const int32_t TemplateIndex = FindByName(Biomes, Layout::SurfaceBiome::Size, Layout::SurfaceBiome::Name, FName(T.Biome, FNAME_Add));
         if (TemplateIndex < 0)

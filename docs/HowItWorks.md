@@ -1,11 +1,35 @@
 # How it works
 
-What the library does inside the game, and why. You don't need this to use it. It helps when something
-breaks, after a game update, or if you want to extend the library.
+What Astro-YLib does inside the game, and why. You don't need this to make a planet mod. It helps when
+something breaks, after a game update, or if you want to extend the core.
+
+## 0. Core and planet mods
+
+```
+ue4ss/Mods/AstroYLib/dlls/main.dll        the core: a UE4SS C++ mod, the only part with game addresses
+ue4ss/Mods/<Mod>/ylib/<Mod>.dll           planet mods: plain DLLs (no UE4SS), loaded by the core
+```
+
+1. UE4SS starts the core. In `on_unreal_init` the core scans `Mods/*/ylib/*.dll` (folders sorted by name),
+   skipping mods with a `disabled.txt` or `<Mod> : 0` in `mods.txt`. UE4SS itself ignores those folders, since
+   they have no `dlls/` or `scripts/`.
+2. For each DLL it calls the exported `YLib_Register(const YLibApi*)`. The mod's setup function describes its
+   planets with the C++ structs, and `PlanetMod.hpp` hands them over as the C structs of `YLibApi.h`.
+3. The core copies everything into its own structs (`Api.cpp`), turns catalog names into game paths
+   (`Catalog.cpp`), checks that biome names are unique across mods, then builds its tables and installs the hook.
+4. The terrain functions stay in the planet mod's DLL; the core's generators call them through plain function
+   pointers. That is why the core never unloads a planet mod.
+
+Why this split: game updates move addresses and assets. With everything game-specific in the core, a fixed core
+release repairs every planet mod at once, and planet mods need no RE-UE4SS build to compile.
+
+**Compatibility rules for the interface** (`include/YLib/YLibApi.h`): every struct starts with `Size`; fields and
+`YLibApi` functions are only appended; the core reads only what `Size` covers and uses defaults for the rest;
+`YLIB_API_VERSION` changes only when something must break, and then the mod refuses to register with a clear log line.
 
 All addresses are for `Astro-Win64-Shipping.exe` with TimeDateStamp `0x6AF45078` (UE 4.27, image base
-`0x140000000`). They are collected in [`include/YLib/Advanced/Layout.hpp`](../include/YLib/Advanced/Layout.hpp).
-Before the library calls any native function, it compares that function's first bytes with what it expects. On a different build it logs
+`0x140000000`). They are collected in [`src/Layout.hpp`](../src/Layout.hpp), inside the core.
+Before the core calls any native function, it compares that function's first bytes with what it expects. On a different build it logs
 an error and skips the step.
 
 ## 1. The hook
@@ -15,13 +39,13 @@ Terrain2 (Astroneer's voxel planet system) starts chunk generation only from
 moment to change its biomes. The library replaces slot 106 of that class's vtable (`0x1459020B8`, original
 `0x1441EB3B0`) and calls the original afterwards.
 
-If the slot already points outside the game exe, another mod (for example another copy of YLib) has hooked it. The library
-then chains after that mod instead of refusing.
+If the slot already points outside the game exe, another mod has hooked it. The core then chains after that mod
+instead of refusing. If no planet mod registered anything, the core does not install the hook at all.
 
 On every tick it checks, in this order:
 1. **one of our planets**: on the first tick it builds the planet (§3); after that it keeps the sky in step twice a second;
 2. **a stock planet, first tick in this world**: it applies `Stock::AddPlacement` changes, and if the planet is a
-   template, it spawns our planets (§2). Actors flagged `RF_Transient` are skipped: those are planets spawned by other mods.
+   template, it spawns our planets (§2). Actors flagged `RF_Transient` are skipped: those are planets spawned at runtime.
 
 A new `UWorld` (loading a save, returning to the menu) resets the per-world state.
 
@@ -95,19 +119,20 @@ that number is below `out[0] × layer weight`.
   key (crash), and the property hash callbacks hung. That is why the library writes the map directly.
 * **`RC::Color`**: UE4SS puts a `Color` namespace in scope, so the library's colour type is called `LinearColor`.
 
-## 6. Several mods
+## 6. Several planet mods
 
-Each mod links its own copy of the library. They coexist like this:
-* **hook**: each copy chains to whatever was in the vtable slot before it;
+One core serves all of them:
+* **hook**: one, installed by the core;
 * **planets**: each one needs a free slot. If a slot is already taken by another solar body, the next free one is
   used and a warning is logged;
-* **palette**: entries are named `<biome>/<colour>`. Biome names must be unique, so two mods never share an entry.
-  There are 128 regular entries in total;
-* **object names**: modifiers on stock planets are named after the mod.
+* **names**: biome and cave names must be unique across mods; the core refuses a planet that reuses one.
+  Palette entries are named `<biome>/<colour>`, so two mods never share an entry. There are 128 regular entries in total;
+* **object names**: modifiers on stock planets are named after the mod folder;
+* **limits** (planets, biomes, placements) are shared, see API.md.
 
 ## What is tested
 
-The library is a rewrite of the CustomBiome prototype (v0.1 to v0.6.2, December 2026). Tested in game **through the prototype**:
+The engine code is a rewrite of the CustomBiome prototype (v0.1 to v0.6.2, December 2026). Tested in game **through the prototype**:
 
 | feature | tested |
 |---|---|
@@ -117,14 +142,18 @@ The library is a rewrite of the CustomBiome prototype (v0.1 to v0.6.2, December 
 | caves: built-in caverns and tunnels, 40 entrances, colours, decoration | yes |
 | plant / rock / resource placements on a spawned planet | yes |
 | atmosphere (fog fix), Exotic clouds, auroras | yes |
-| **this library build in game** | **not yet**: it compiles, and the demo terrain matches the prototype exactly in an offline comparison |
+| **Astro-YLib in game** (core + planet mod) | **not yet**: both compile; loading the demo DLL through the C interface outside the game gives exactly the prototype's terrain |
 | `Stock::AddPlacement` | no |
 | custom `CaveSettings::Shape`, custom `Placement::Custom` | no |
-| slots 1 to 6, two YLib mods at once | no |
+| slots 1 to 6, two planet mods at once | no |
 | templates other than Terran, cloud sets other than Exotic | no |
 
 ## After a game update
 
+Only the core changes; planet mods stay as they are.
+
 1. The log says `unknown game build`. Get the new TimeDateStamp.
-2. Find every RVA and offset in `Layout.hpp` again (the prologue bytes help you find the functions), and update `ExpectedTimeDateStamp`.
+2. Find every RVA and offset in `src/Layout.hpp` again (the prologue bytes help you find the functions), and update `ExpectedTimeDateStamp`.
 3. Reflected fields are looked up by name and survive most updates. The raw offsets are checked against reflection where possible.
+4. If assets moved (`NOT LOADED` lines), fix their paths in `src/Catalog.cpp`.
+5. Release the core. Players update only `Mods/AstroYLib/`.

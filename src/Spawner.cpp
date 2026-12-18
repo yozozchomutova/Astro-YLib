@@ -47,7 +47,7 @@ namespace YLib::Internal
     static constexpr double SlotTakenDist = 100000.0; // another body this close = slot taken
 
     // ---- state of this world --------------------------------------------------------------------------
-    struct StockTemplate { const PlanetTemplate* Template; UObject* Component; };
+    struct StockTemplate { const TemplateInfo* Template; UObject* Component; };
     static std::vector<StockTemplate> StockTemplates;
 
     void ForgetWorld()
@@ -63,7 +63,7 @@ namespace YLib::Internal
         }
     }
 
-    UObject* StockTemplateComponent(const PlanetTemplate* Template)
+    UObject* StockTemplateComponent(const TemplateInfo* Template)
     {
         for (const StockTemplate& S : StockTemplates) if (S.Template == Template) return S.Component;
         return nullptr;
@@ -239,7 +239,7 @@ namespace YLib::Internal
         uint8_t* Voxels = nullptr;
         float    OldRadius = 0.0f, OldTopsoil = 0.0f;
 
-        ScopedPlanetSize(const PlanetTemplate& T, float Radius, float Topsoil)
+        ScopedPlanetSize(const TemplateInfo& T, float Radius, float Topsoil)
         {
             const std::wstring Archetype = std::wstring(T.ClassPath) + L":" + T.VoxelComponent + L"_GEN_VARIABLE";
             auto* V = reinterpret_cast<uint8_t*>(UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, Archetype.c_str()));
@@ -296,10 +296,10 @@ namespace YLib::Internal
     static UObject* Spawn(PlanetRuntime& P, UObject* Template, UObject* Sun, Vector SunPos, Vector Where)
     {
         const Planet& D = *P.Def;
-        auto* Class = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, D.Template->ClassPath);
+        auto* Class = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, P.Tpl->ClassPath);
         if (!Class)
         {
-            Error(L"{}: class {} not loaded\n", D.Name, D.Template->ClassPath);
+            Error(L"{}: class {} not loaded\n", D.Name, P.Tpl->ClassPath);
             return nullptr;
         }
 
@@ -338,11 +338,11 @@ namespace YLib::Internal
         if (auto* F = Field<float>(Planet, STR("WorldSize")))       *F = D.WorldSize;
         ClearBool(Planet, STR("IsStartingPlanet")); // copied from Sylva: new players would start here
         RemoveGateways(Planet);
-        SkyBeforeFinish(P, Planet, Template, Where, D.Radius / D.Template->CloudRadius);
+        SkyBeforeFinish(P, Planet, Template, Where, D.Radius / P.Tpl->CloudRadius);
         Planet->SetFlags(RF_Transient); // never saved: it is spawned again on every load
 
         {
-            ScopedPlanetSize Size(*D.Template, D.Radius, D.TopsoilDepth);
+            ScopedPlanetSize Size(*P.Tpl, D.Radius, D.TopsoilDepth);
             UGameplayStatics::FinishSpawningActor(Planet, SpawnTransform);
         }
         SkyEnsureFog(Planet);
@@ -360,7 +360,7 @@ namespace YLib::Internal
         return Planet;
     }
 
-    void SpawnPlanets(const PlanetTemplate* T, UObject* TemplateComponent)
+    void SpawnPlanets(const TemplateInfo* T, UObject* TemplateComponent)
     {
         StockTemplates.push_back({T, TemplateComponent});
 
@@ -379,7 +379,7 @@ namespace YLib::Internal
         for (int i = 0; i < NumPlanets; ++i)
         {
             PlanetRuntime& P = PlanetTable[i];
-            if (P.Def->Template != T || P.Actor) continue;
+            if (P.Tpl != T || P.Actor) continue;
             const int Slot = ChooseSlot(P, World);
             if (Slot < 0)
             {

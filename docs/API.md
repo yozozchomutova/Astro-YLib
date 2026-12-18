@@ -3,7 +3,7 @@
 Everything is in namespace `YLib`. Include `<YLib/YLib.hpp>`.
 Units are Unreal units (100 = 1 m), angles are degrees, and colours are linear RGB from 0 to 1.
 
-* [Setup](#setup): `Mod`, `YLIB_MOD`, `Start`, `Stop`
+* [Setup](#setup): `YLIB_PLANET_MOD`, `AddPlanet`, `Log`
 * [Planet](#planet)
 * [Biome](#biome)
 * [Terrain functions and `Point`](#terrain-functions-and-point)
@@ -12,7 +12,7 @@ Units are Unreal units (100 = 1 m), angles are degrees, and colours are linear R
 * [SkySettings](#skysettings)
 * [Placement, Assets and Resources](#placement-assets-and-resources)
 * [Stock planets](#stock-planets-experimental)
-* [Advanced](#advanced)
+* [The C interface](#the-c-interface)
 * [Limits](#limits)
 
 ---
@@ -20,23 +20,22 @@ Units are Unreal units (100 = 1 m), angles are degrees, and colours are linear R
 ## Setup
 
 ```cpp
-class MyMod : public YLib::Mod
+static void Setup()
 {
-public:
-    MyMod() : Mod(L"MyMod", L"1.0.0", L"Author", L"Description") {}
-    void Setup() override { /* AddPlanet, Stock::AddPlacement ... */ }
-};
-YLIB_MOD(MyMod)
+    Planet& P = AddPlanet(L"Mine");
+    // ... Stock::AddPlacement(...) ...
+}
+YLIB_PLANET_MOD(Setup)
 ```
 
 | | |
 |---|---|
-| `class Mod : RC::CppUserModBase` | Calls your `Setup()` and then `Start()` when Unreal is ready (`on_unreal_init`). Calls `Stop()` when the mod is unloaded. |
-| `YLIB_MOD(Class)` | Exports `start_mod` / `uninstall_mod`, the two functions UE4SS looks for. |
-| `bool Start(const wchar_t* ModName)` | If you use your own `CppUserModBase`, call this in `on_unreal_init` after you register everything. It returns false on an unknown game build. |
-| `void Stop()` | Removes the hook. |
+| `YLIB_PLANET_MOD(Function)` | Exports `YLib_Register`, which the core calls once when Unreal is ready. It runs your `void Function()`, then hands everything you registered to the core. Use it once per DLL. |
+| `Planet& AddPlanet(Name)` | Registers a new planet. The reference stays valid. |
+| `void Log(Text)` | Writes `[YLib:<your mod>] Text` to the UE4SS log. Only inside your setup function. |
 
-Register everything **before** `Start()`. Changes made after that are ignored.
+Register everything inside the setup function. The core copies it when the function returns, so changes made
+later are ignored. Your terrain functions stay in your DLL and are called from there.
 
 ---
 
@@ -52,7 +51,7 @@ Planet& P = AddPlanet(L"Magenta");
 |---|---|---|
 | `Name` | | display name of the planet (some UI still shows "Sylva": the game knows the planet by its template's identifier) |
 | `Seed` | 1 | passed to every terrain function as `Point::Seed` |
-| `Template` | `&Templates::Terran` | the stock blueprint the planet is copied from. Only Terran is tested |
+| `Template` | `PlanetTemplate::Terran` | the stock blueprint the planet is copied from. Only Terran exists |
 | `Radius` | 60000 | ground radius. Sylva has 120000. Keep it at most about 80000 |
 | `TopsoilDepth` | 0.08 | fraction of the radius that belongs to the surface biomes. The caves start below it |
 | `WorldSize` | 140000 | used for shuttle and camera distances |
@@ -187,7 +186,7 @@ Set a colour with `Sky.FogColorFloor = LinearColor{1, 0.4, 0.7};`.
 ```cpp
 struct Placement
 {
-    std::wstring    Asset;          // ObjPl_* object path
+    std::wstring    Asset;          // catalog name (Assets::...) or "/Game/..." path
     float           PatchSize = 0;  // cm, 0 = same everywhere
     float           Threshold = 0.5;// patches where the 0..1 noise is above this
     float           Density   = 0.1;// chance per candidate spot inside a patch
@@ -200,13 +199,16 @@ The asset decides **what** spawns and the spacing between candidate spots; the n
 Thresholds: 0.42 covers most of the ground, 0.6 gives clear patches, and 0.86 is rare (about 2 %).
 
 The asset must already be loaded. Everything a stock planet uses is loaded. Anything else is skipped and logged.
-`YLib::Assets` lists the tested paths: `Plants::*`, `Rocks::*`, `Effects::SnowBillows`, `Clouds::*`.
+`YLib::Assets` lists the tested assets: `Plants::*`, `Rocks::*`, `Effects::SnowBillows`, `Clouds::*`. They are
+**catalog names** like `L"Plants/RoundReed"`: the core turns them into game paths, so if a game update moves an
+asset, a core update fixes every mod. A raw `/Game/...ObjPl_X.ObjPl_X` path also works, but is not fixed for you.
+An unknown name is logged (a newer core may know it).
 Avoid the geysers (`ObjPl_Flats_Geysers_01`): they crashed the game on a spawned planet.
 
 | `YLib::Resources` | |
 |---|---|
 | `Deposits(Resource, PatchSize = 4000, Threshold = 0.86, Density = 0.14)` | a ready-made rare-patch placement |
-| `Path(Resource)` | `/Game/Planets/Resources/Grouped/ObjPl_X.ObjPl_X` |
+| `Path(Resource)` | catalog name `Resources/X` (the core makes it `/Game/Planets/Resources/Grouped/ObjPl_X.ObjPl_X`) |
 | `Name(Resource)` | `L"Laterite"` |
 | `Shuffled(Seed)` | all 14 resources in an order that depends on the seed. Deal them out to your biomes |
 
@@ -224,25 +226,34 @@ Stock::AddPlacement(StockPlanet::Sylva, L"Plains", Resources::Deposits(Resource:
 | | |
 |---|---|
 | `Stock::AddPlacement(Planet, BiomeName, Placement)` | adds a placement to every layer of a surface biome (`Plains`, `Forests`, `Mountains`, `Crevasse` on Sylva) or an underground biome (`TerranCrust`, …). If the name is wrong, the log lists the planet's biomes |
-| `Stock::ComponentName(Planet)` | `TerranVoxels`, `TerranMoonVoxels`, `AridVoxels`, `ExoticVoxels`, `ExoticMoonVoxels`, `TundraVoxels`, `RadiatedVoxels` |
 
 `StockPlanet`: Sylva, Desolo, Calidor, Vesania, Novus, Glacio, Atrox. This only affects terrain that has not been
 changed by the save yet.
 
 ---
 
-## Advanced
+## The C interface
 
-`<YLib/Advanced/Layout.hpp>`: every offset and native address the library uses, with notes.
-`<YLib/Advanced/Native.hpp>`: `ExeBase`, `ExeTimeDateStamp`, `Checked(Rva, Prologue)` (a native function,
-but only if its first bytes match), `At<T>(Base, Offset)`, `RawArray` (TArray layout), `AddUninitialized`,
-`AppendPointer`, `WritePointer`. See [HowItWorks.md](HowItWorks.md).
+`<YLib/YLibApi.h>` is what actually passes between a planet mod and the core. `YLIB_PLANET_MOD` uses it for
+you; you only need it to write a planet mod in another language or without the C++ headers.
+
+* A planet mod exports `int32_t YLib_Register(const YLibApi* Api)`.
+* `YLibApi` gives `ApiVersion`, `CoreVersion`, `ModName` and three functions: `AddPlanet(const YLibPlanetDesc*)`,
+  `AddStockPlacement(StockPlanet, Biome, const YLibPlacementDesc*)` and `Log(Level, Text)`.
+* Every description struct starts with `Size`. New fields are only ever appended, and the core treats missing
+  ones as "not set", so a mod built with older headers keeps working with a newer core.
+* `YLIB_API_VERSION` changes only for a breaking change. A mod built for another version is refused with a log
+  line instead of crashing.
+* Unset sky values are NaN (for colours: `R` is NaN).
+
+The engine code, offsets and addresses are inside the core (`src/Layout.hpp`, `src/Native.hpp`) and are not
+part of the interface. See [HowItWorks.md](HowItWorks.md).
 
 ---
 
 ## Limits
 
-These are per mod, set in `src/Internal.hpp`. Raising them only costs code size.
+These are for all planet mods together, set in the core's `src/Internal.hpp`. Raising them only costs code size.
 
 | | |
 |---|---|

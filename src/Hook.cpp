@@ -3,14 +3,12 @@
  *
  * Slot 106 (TickComponent) of UVoxelVolumeComponent's vtable is swapped for Hooked_TickComponent.
  * Chunk generation only starts from TickComponent, so a planet's first tick is the last safe moment to
- * change its biomes. Several mods built with YLib can be loaded at once: each copy of the library chains
- * to whatever was in the slot before it.
+ * change its biomes. If another mod hooked the slot first, the core chains to it.
  */
 #include "Engine.hpp"
 
 #include <Unreal/AActor.hpp>
 
-#include <cwctype>
 #include <unordered_set>
 
 using namespace RC;
@@ -19,7 +17,6 @@ using namespace RC::Unreal;
 namespace YLib::Internal
 {
     std::wstring LogPrefix = L"[YLib] ";
-    std::wstring ModTag    = L"YLib";
 
     using TickComponentFn = void (*)(UObject* This, float DeltaTime, int32_t TickType, void* ThisTickFunction);
 
@@ -29,7 +26,7 @@ namespace YLib::Internal
     // ---- per world -----------------------------------------------------------------------------------------
     static UWorld*                      CurrentWorld = nullptr;
     static std::unordered_set<UObject*> Seen;         // components whose first tick was handled
-    struct TemplateEntry { FName Component; const PlanetTemplate* Template; };
+    struct TemplateEntry { FName Component; const TemplateInfo* Template; };
     static std::vector<TemplateEntry>   KnownTemplates; // the templates our planets are copied from
 
     static void OnNewWorld(UWorld* World)
@@ -116,17 +113,16 @@ namespace YLib::Internal
     }
 }
 
-namespace YLib
+namespace YLib::Internal
 {
-    using namespace Internal;
-
-    bool Start(const wchar_t* ModName)
+    bool Start()
     {
         if (PatchedSlot) return true;
-
-        LogPrefix = std::wstring(L"[YLib:") + ModName + L"] ";
-        ModTag.clear();
-        for (const wchar_t* C = ModName; *C; ++C) ModTag += std::iswalnum(*C) ? *C : L'_';
+        if (PlanetDefs.empty() && StockRequests.empty())
+        {
+            Info(L"core {}: no planet mods registered anything, hook not installed\n", YLIB_VERSION);
+            return true;
+        }
 
         if (Native::ExeTimeDateStamp() != Layout::ExpectedTimeDateStamp)
         {
@@ -139,14 +135,14 @@ namespace YLib
         KnownTemplates.clear();
         for (int i = 0; i < NumPlanets; ++i)
         {
-            const PlanetTemplate* T = PlanetTable[i].Def->Template;
+            const TemplateInfo* T = PlanetTable[i].Tpl;
             bool bKnown = false;
             for (const TemplateEntry& E : KnownTemplates) bKnown |= E.Template == T;
             if (!bKnown) KnownTemplates.push_back({FName(T->VoxelComponent, FNAME_Add), T});
         }
 
         if (!InstallHook()) return false;
-        Info(L"YLib {} ready: {} planet(s), {} biome(s), {} placement(s), {} stock change(s)\n",
+        Info(L"core {} ready: {} planet(s), {} biome(s), {} placement(s), {} stock change(s)\n",
              YLIB_VERSION, NumPlanets, NumBiomes, NumPlacements, StockRequests.size());
         return true;
     }

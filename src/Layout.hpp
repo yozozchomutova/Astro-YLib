@@ -1,5 +1,7 @@
 /*
- * YLib/Advanced/Layout.hpp - raw memory layout and native addresses the library relies on.
+ * Layout.hpp - raw memory layout and native addresses the core relies on (core-internal).
+ *
+ * After a game update, this file (and the prologue bytes it checks) is what usually needs fixing.
  *
  * Game build: Astro-Win64-Shipping.exe, TimeDateStamp 0x6AF45078 (UE 4.27). After a game update every
  * number here has to be checked again. RVA = address - 0x140000000.

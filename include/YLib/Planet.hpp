@@ -7,8 +7,12 @@
  *     Hills.Height = [](const YLib::Point& At) { return 800.0f * YLib::Noise::Sphere(At, 10.0f, 1); };
  *     Hills.AddColor(L"Pink", {1.0f, 0.4f, 0.7f});
  *
- * Fill everything in before YLib::Start() (YLib::Mod does that for you in Setup()). The planet is
- * spawned when stock Sylva (Terran) first ticks in a world, which is every time a save is loaded.
+ * Fill everything in inside your setup function (YLIB_PLANET_MOD, see PlanetMod.hpp). The Astro-YLib
+ * core then builds the planet: it is spawned when stock Sylva (Terran) first ticks in a world, which is
+ * every time a save is loaded.
+ *
+ * These are plain data structs. They never cross the DLL boundary: PlanetMod.hpp turns them into the
+ * versioned C structs of YLibApi.h, and the core turns those back into these structs.
  *
  * See docs/API.md for every field, docs/HowItWorks.md for what happens in the engine.
  */
@@ -21,7 +25,7 @@
 #include <string>
 #include <vector>
 
-#define YLIB_VERSION L"0.1.0"
+#define YLIB_VERSION L"0.2.0" // version of the SDK headers and of the core built from them
 
 namespace YLib
 {
@@ -56,7 +60,7 @@ namespace YLib
     // planet uses (see Assets.hpp). Missing assets are skipped with a log line.
     struct Placement
     {
-        std::wstring Asset;             // object path, e.g. YLib::Assets::Plants::RoundReed
+        std::wstring Asset;             // a catalog name (YLib::Assets::Plants::RoundReed) or a "/Game/..." path
         float PatchSize = 0.0f;         // size of the patches in cm. 0 = no patches: the same everywhere
         float Threshold = 0.5f;         // patches cover the spots where the 0..1 noise is above this
                                         // (0.5 = about half of the ground, 0.86 = about 2 %)
@@ -79,8 +83,8 @@ namespace YLib
         std::vector<NamedColor> Colors;     // empty = the template's grass colour
         std::vector<Placement>  Placements;
 
-        Biome& AddColor(const std::wstring& ColorName, LinearColor Value);
-        Biome& Add(const Placement& What);
+        Biome& AddColor(const std::wstring& ColorName, LinearColor Value) { Colors.push_back({ColorName, Value}); return *this; }
+        Biome& Add(const Placement& What) { Placements.push_back(What); return *this; }
     };
 
     // ---- caves ---------------------------------------------------------------------------------------
@@ -113,8 +117,8 @@ namespace YLib
         std::vector<NamedColor> Colors;
         std::vector<Placement>  Placements;
 
-        CaveSettings& AddColor(const std::wstring& ColorName, LinearColor Value);
-        CaveSettings& Add(const Placement& What);
+        CaveSettings& AddColor(const std::wstring& ColorName, LinearColor Value) { Colors.push_back({ColorName, Value}); return *this; }
+        CaveSettings& Add(const Placement& What) { Placements.push_back(What); return *this; }
     };
 
     // ---- sky ------------------------------------------------------------------------------------------
@@ -149,21 +153,12 @@ namespace YLib
     };
 
     // ---- planet template ----------------------------------------------------------------------------------
-    // The stock planet blueprint the new planet is copied from. Only Terran (Sylva) is tested.
-    struct PlanetTemplate
+    // The stock planet blueprint the new planet is copied from. Only Terran (Sylva) exists and is tested.
+    // (The core knows the game paths that belong to each template.)
+    enum class PlanetTemplate : int32_t
     {
-        const wchar_t* ClassPath;      // the blueprint class
-        const wchar_t* VoxelComponent; // name of its UVoxelVolumeComponent
-        const wchar_t* Biome;          // surface biome whose layers our biomes are copied from
-        const wchar_t* PaletteEntry;   // palette entry copied for our colours (surface type, hardness)
-        const wchar_t* CaveRegionKey;  // an underground biome name of the template (for the region-name table)
-        double         CloudRadius;    // radius the stock cloud meshes were modelled for
+        Terran = 0,
     };
-
-    namespace Templates
-    {
-        extern const PlanetTemplate Terran;
-    }
 
     // ---- planet ---------------------------------------------------------------------------------------------
     struct Planet
@@ -171,7 +166,7 @@ namespace YLib
         std::wstring Name = L"New Planet"; // shown on the planet itself (some UI still says "Sylva")
         int32_t      Seed = 1;
 
-        const PlanetTemplate* Template = &Templates::Terran;
+        PlanetTemplate Template = PlanetTemplate::Terran;
 
         // Size. Sylva is 120000; 60000 (Desolo's size) is tested. Keep it at most about 80000.
         float Radius       = 60000.0f;
@@ -200,17 +195,12 @@ namespace YLib
         // The shuttle needs the landing pads. Everything else (POIs, gateway chambers, start markers) goes.
         std::vector<std::wstring> KeepGlobalActors{L"NaturalLandingPad"};
 
-        Biome& AddBiome(const std::wstring& BiomeName, const std::wstring& RegionName);
+        Biome& AddBiome(const std::wstring& BiomeName, const std::wstring& RegionName)
+        {
+            Biome& B = Biomes.emplace_back();
+            B.Name       = BiomeName;
+            B.RegionName = RegionName;
+            return B;
+        }
     };
-
-    // Registers a new planet. Call before Start(). The reference stays valid for the whole run.
-    Planet& AddPlanet(const std::wstring& Name);
-
-    // Installs the hook and builds everything registered so far. Call once, from on_unreal_init.
-    // ModName is used in log lines ("[YLib:ModName] ...").
-    // Returns false if the game build is unknown (then the library does nothing at all).
-    bool Start(const wchar_t* ModName);
-
-    // Removes the hook again (mod unload).
-    void Stop();
 }

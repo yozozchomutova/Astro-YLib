@@ -1,5 +1,5 @@
 /*
- * YLib/Advanced/Native.hpp - low-level helpers the library is built on. Public for advanced mods.
+ * Native.hpp - low-level helpers the core is built on (core-internal).
  */
 #pragma once
 

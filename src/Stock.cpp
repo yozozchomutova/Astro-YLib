@@ -7,16 +7,15 @@
  */
 #include "Engine.hpp"
 
-#include <YLib/Stock.hpp>
-
 #include <map>
+#include <utility>
 
 using namespace RC;
 using namespace RC::Unreal;
 
-namespace YLib
+namespace YLib::Internal
 {
-    const wchar_t* Stock::ComponentName(StockPlanet Planet)
+    const wchar_t* StockComponentName(StockPlanet Planet)
     {
         switch (Planet)
         {
@@ -28,17 +27,9 @@ namespace YLib
         case StockPlanet::Glacio:  return L"TundraVoxels";
         case StockPlanet::Atrox:   return L"RadiatedVoxels";
         }
-        return L"";
+        return nullptr;
     }
 
-    void Stock::AddPlacement(StockPlanet Planet, const std::wstring& BiomeName, const Placement& What)
-    {
-        Internal::StockRequests.push_back({Planet, BiomeName, What});
-    }
-}
-
-namespace YLib::Internal
-{
     // Layers of the biome called Name (surface first, then crust / mantle / core). Null if there is none.
     static RawArray* FindLayers(UObject* Component, const FName& Name, int32_t& OutLayerSize)
     {
@@ -81,15 +72,17 @@ namespace YLib::Internal
         if (StockRequests.empty()) return;
         const std::wstring Name = Component->GetNamePrivate().ToString();
 
-        // biome -> placement slots, for this component
-        std::map<std::wstring, std::vector<int>> ByBiome;
+        // (mod, biome) -> placement slots, for this component
+        std::map<std::pair<std::wstring, std::wstring>, std::vector<int>> ByBiome;
         for (const StockRequest& R : StockRequests)
         {
-            if (R.Slot >= 0 && Name == Stock::ComponentName(R.Planet)) ByBiome[R.Biome].push_back(R.Slot);
+            const wchar_t* Component = StockComponentName(R.Planet);
+            if (R.Slot >= 0 && Component && Name == Component) ByBiome[{R.Owner, R.Biome}].push_back(R.Slot);
         }
 
-        for (auto& [Biome, Slots] : ByBiome)
+        for (auto& [Key, Slots] : ByBiome)
         {
+            const auto& [Owner, Biome] = Key;
             int32_t LayerSize = 0;
             RawArray* Layers = FindLayers(Component, FName(Biome.c_str(), FNAME_Add), LayerSize);
             if (!Layers)
@@ -98,14 +91,14 @@ namespace YLib::Internal
                 continue;
             }
             // Named after the mod: two mods must never create the same name under the same component.
-            UObject* Modifier = NewPlacementModifier(Component, L"YLib_" + ModTag + L"_" + Biome, Slots);
+            UObject* Modifier = NewPlacementModifier(Component, L"YLib_" + Owner + L"_" + Biome, Slots);
             if (!Modifier) continue;
             for (int32_t i = 0; i < Layers->Num; ++i)
             {
                 uint8_t* Layer = Layers->Data + static_cast<size_t>(i) * LayerSize;
                 Native::AppendPointer(At<RawArray>(Layer, Layout::BiomeLayer::ObjectPlacementModifiers), Modifier);
             }
-            Info(L"stock: {} / {}: {} placement(s) added to {} layer(s)\n", Name, Biome, Slots.size(), Layers->Num);
+            Info(L"{}: stock {} / {}: {} placement(s) added to {} layer(s)\n", Owner, Name, Biome, Slots.size(), Layers->Num);
         }
     }
 }

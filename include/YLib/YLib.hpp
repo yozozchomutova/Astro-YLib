@@ -1,17 +1,15 @@
 /*
- * Astro-YLib - a simple layer for ASTRONEER UE4SS C++ mods: new planets, biomes, caves, sky,
- * plants and resources, without touching the engine yourself.
+ * YLib/YLib.hpp - everything a planet mod needs. Include this one header.
  *
- * Include this one header. Start with docs/GettingStarted.md.
- *
- * Game build: ASTRONEER Astro-Win64-Shipping.exe, TimeDateStamp 0x6AF45078 (UE 4.27).
- * On any other build the library logs an error and does nothing.
+ * Planet mods are plain DLLs loaded by the Astro-YLib core (see PlanetMod.hpp). They need no UE4SS
+ * headers and no RE-UE4SS checkout: only this include folder and a C++20 compiler.
  */
 #pragma once
 
+#include "YLibApi.h"
 #include "Types.hpp"
 #include "Noise.hpp"
 #include "Planet.hpp"
 #include "Assets.hpp"
 #include "Stock.hpp"
-#include "Mod.hpp"
+#include "PlanetMod.hpp"
